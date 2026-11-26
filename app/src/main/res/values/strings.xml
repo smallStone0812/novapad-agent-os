@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">NovaPad Agent OS</string>
+    <string name="accessibility_desc">允许 NovaPad Agent 读取当前界面上下文并执行分屏、返回或跨应用调度操作</string>
+</resources>
