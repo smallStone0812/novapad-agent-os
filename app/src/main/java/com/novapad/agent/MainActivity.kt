@@ -344,7 +344,7 @@ fun NovaPadLiquidGlassScreen(bridge: SystemBridge) {
                 }
                 override fun onResults(results: Bundle?) {
                     isProcessing = false
-                    val spoken = results?.getStringArrayList(RecognizerIntent.RESULTS_RECOGNITION)?.firstOrNull()
+                    val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
                     if (!spoken.isNullOrBlank()) {
                         runCommand(spoken)
                     }
