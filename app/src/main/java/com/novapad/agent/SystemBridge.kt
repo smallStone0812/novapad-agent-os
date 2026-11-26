@@ -7,10 +7,14 @@ import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.os.BatteryManager
 import android.provider.Settings
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.graphics.drawable.toBitmap
 
 data class InstalledApp(
     val label: String,
-    val packageName: String
+    val packageName: String,
+    val icon: ImageBitmap? = null
 )
 
 data class AgentActionResult(
@@ -27,6 +31,26 @@ class SystemBridge(private val context: Context) {
         return bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
     }
 
+    fun getMediaVolumeRatio(): Float {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val cur = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+        val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        return cur.toFloat() / max.toFloat()
+    }
+
+    fun setMediaVolumeRatio(ratio: Float): Int {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        val target = (ratio.coerceIn(0f, 1f) * max).toInt()
+        am.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+        return target
+    }
+
+    fun isDndEnabled(): Boolean {
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        return nm.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL
+    }
+
     fun getInstalledLaunchableApps(): List<InstalledApp> {
         val pm = context.packageManager
         val intent = Intent(Intent.ACTION_MAIN).apply {
@@ -34,10 +58,16 @@ class SystemBridge(private val context: Context) {
         }
         val resolveInfos = pm.queryIntentActivities(intent, PackageManager.MATCH_ALL)
         return resolveInfos
-            .map {
+            .map { info ->
+                val bmp = try {
+                    info.loadIcon(pm).toBitmap(width = 96, height = 96).asImageBitmap()
+                } catch (_: Exception) {
+                    null
+                }
                 InstalledApp(
-                    label = it.loadLabel(pm).toString(),
-                    packageName = it.activityInfo.packageName
+                    label = info.loadLabel(pm).toString(),
+                    packageName = info.activityInfo.packageName,
+                    icon = bmp
                 )
             }
             .filter { it.packageName != context.packageName }
@@ -93,20 +123,17 @@ class SystemBridge(private val context: Context) {
         val input = rawInput.trim()
         if (input.isEmpty()) return AgentActionResult(false, "请输入自然语言指令")
 
-        // 1. 硬件勿扰控制
         if (input.contains("勿扰") || input.contains("静音") || input.contains("免打扰")) {
             val turnOff = input.contains("关闭") || input.contains("取消")
             val (_, msg) = setDoNotDisturb(!turnOff)
             return AgentActionResult(true, msg)
         }
 
-        // 2. 音量控制
         if (input.contains("音量")) {
             val delta = if (input.contains("小") || input.contains("降") || input.contains("低")) -1 else 1
             return AgentActionResult(true, adjustVolume(delta))
         }
 
-        // 3. 系统分屏（通过 AccessibilityService）
         if (input.contains("分屏")) {
             val service = AgentAccessibilityService.instance
             return if (service != null && service.triggerSplitScreen()) {
@@ -117,9 +144,8 @@ class SystemBridge(private val context: Context) {
             }
         }
 
-        // 4. 专注模式（联动系统 DND + 计时）
         if (input.contains("专注") || input.contains("番茄")) {
-            val regex = Regex("(\\d+)\\s*分钟")
+            val regex = Regex("(\\\\d+)\\\\s*分钟")
             val mins = regex.find(input)?.groupValues?.get(1)?.toIntOrNull() ?: 25
             val (dndOk, dndMsg) = setDoNotDisturb(true)
             val prefix = if (dndOk) "已开启系统勿扰并启动" else "已启动"
@@ -130,7 +156,6 @@ class SystemBridge(private val context: Context) {
             )
         }
 
-        // 5. 语义待办
         if (input.contains("待办") || input.contains("提醒") || input.contains("任务")) {
             val clean = input
                 .replace(Regex("^(帮我)?(添加|新建|记一下)?(待办|任务|提醒)[：: ]*"), "")
@@ -142,7 +167,6 @@ class SystemBridge(private val context: Context) {
             )
         }
 
-        // 6. 匹配并直接拉起平板上已安装的真实 App
         val cleanedQuery = input
             .replace(Regex("^(帮我)?(打开|启动|运行|进入)"), "")
             .trim()
