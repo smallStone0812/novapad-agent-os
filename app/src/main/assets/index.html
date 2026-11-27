@@ -1,0 +1,816 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>NovaPad OS — 3D 神经网络 · 流光电流 · 液态玻璃桌面</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'PingFang SC', sans-serif;
+      background: #030712;
+      height: 100vh;
+      width: 100vw;
+      overflow: hidden;
+      user-select: none;
+      touch-action: none;
+    }
+
+    .space-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      background: radial-gradient(circle at 50% 48%, #0c1f3d 0%, #040915 62%, #02040a 100%);
+      overflow: hidden;
+    }
+    .bokeh {
+      position: absolute;
+      border-radius: 9999px;
+      filter: blur(60px);
+      opacity: 0.52;
+      animation: drift 20s ease-in-out infinite alternate;
+    }
+    .b1 { width: 280px; height: 280px; top: 10%; left: 16%; background: #06b6d4; }
+    .b2 { width: 260px; height: 260px; top: 14%; right: 14%; background: #6366f1; animation-delay: -6s; }
+    .b3 { width: 300px; height: 300px; bottom: 8%; left: 34%; background: #10b981; animation-delay: -11s; }
+    .b4 { width: 220px; height: 220px; bottom: 18%; right: 18%; background: #ec4899; animation-delay: -15s; }
+    @keyframes drift {
+      0% { transform: translate(0, 0) scale(1); }
+      100% { transform: translate(32px, -22px) scale(1.1); }
+    }
+
+    /* Apple iOS 26 Liquid Glass */
+    .liquid-glass {
+      background: linear-gradient(
+        145deg,
+        rgba(255, 255, 255, 0.16) 0%,
+        rgba(255, 255, 255, 0.05) 55%,
+        rgba(125, 211, 252, 0.10) 100%
+      );
+      backdrop-filter: blur(30px) saturate(210%) brightness(1.08);
+      -webkit-backdrop-filter: blur(30px) saturate(210%) brightness(1.08);
+      border: 1px solid rgba(255, 255, 255, 0.36);
+      box-shadow:
+        inset 0 1.5px 1.5px rgba(255, 255, 255, 0.72),
+        inset 0 -1px 1.5px rgba(255, 255, 255, 0.20),
+        inset 1.5px 0 3px rgba(255, 255, 255, 0.28),
+        0 12px 32px rgba(0, 0, 0, 0.44);
+      transition: background 0.22s, box-shadow 0.22s;
+    }
+    .liquid-glass-active {
+      background: rgba(255, 255, 255, 0.90);
+      backdrop-filter: blur(28px);
+      -webkit-backdrop-filter: blur(28px);
+      border: 1px solid rgba(255, 255, 255, 0.96);
+      box-shadow:
+        inset 0 1.5px 1px rgba(255, 255, 255, 1),
+        0 0 26px rgba(56, 189, 248, 0.6);
+      color: #0f172a;
+    }
+
+    .orbit-3d-node {
+      position: absolute;
+      transform: translate(-50%, -50%);
+      cursor: pointer;
+      will-change: left, top, transform, opacity;
+    }
+  </style>
+</head>
+<body class="text-white antialiased">
+  <div class="space-backdrop">
+    <div class="bokeh b1"></div>
+    <div class="bokeh b2"></div>
+    <div class="bokeh b3"></div>
+    <div class="bokeh b4"></div>
+  </div>
+
+  <!-- Fullscreen 3D WebGL Neural Canvas -->
+  <canvas id="neural-canvas" class="fixed inset-0 w-full h-full z-[1] cursor-grab active:cursor-grabbing"></canvas>
+
+  <!-- UI Overlay -->
+  <div class="relative z-10 h-screen w-screen flex flex-col justify-between p-4 sm:p-5 pointer-events-none">
+
+    <!-- Top Corner Telemetry & Controls -->
+    <header class="flex flex-wrap items-center justify-between gap-2">
+      <div class="liquid-glass rounded-full px-4 py-1.5 flex items-center gap-2.5 pointer-events-auto">
+        <span class="w-2 h-2 rounded-full bg-cyan-400 shadow-[0_0_8px_#22d3ee]"></span>
+        <span class="text-[11px] font-mono tracking-widest uppercase">NOVAPAD · 3D NEURAL OS</span>
+        <span id="hud-clock" class="text-[11px] font-mono text-cyan-200 font-semibold">01:25</span>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2 pointer-events-auto">
+        <button id="toggle-orbit" class="liquid-glass-active rounded-full px-3 py-1.5 text-[11px] font-medium flex items-center gap-1.5">
+          <i data-lucide="orbit" class="w-3.5 h-3.5 text-slate-900"></i>
+          <span id="orbit-txt">3D 旋转开</span>
+        </button>
+        <button id="btn-pulse" class="liquid-glass rounded-full px-3 py-1.5 text-[11px] font-medium flex items-center gap-1.5">
+          <i data-lucide="zap" class="w-3.5 h-3.5 text-amber-300"></i>
+          <span>电流脉冲</span>
+        </button>
+        <div class="liquid-glass rounded-full px-2 py-1 flex items-center gap-1">
+          <button id="zoom-out-btn" class="w-6 h-6 rounded-full hover:bg-white/15 flex items-center justify-center text-xs font-bold" title="缩小">−</button>
+          <span class="text-[10px] font-mono text-cyan-200 px-1">缩放</span>
+          <button id="zoom-in-btn" class="w-6 h-6 rounded-full hover:bg-white/15 flex items-center justify-center text-xs font-bold" title="放大">+</button>
+        </div>
+        <button id="toggle-dnd" class="liquid-glass rounded-full px-3 py-1.5 text-[11px] font-medium flex items-center gap-1.5">
+          <i data-lucide="shield" class="w-3.5 h-3.5 text-cyan-200"></i>
+          <span id="dnd-txt">勿扰关</span>
+        </button>
+        <button id="btn-fullscreen" class="liquid-glass rounded-full w-8 h-8 flex items-center justify-center" title="全屏">
+          <i data-lucide="maximize-2" class="w-3.5 h-3.5"></i>
+        </button>
+      </div>
+    </header>
+
+    <!-- 3D Projected Terminal App Nodes -->
+    <main id="stage-3d" class="relative flex-1 w-full min-h-0 pointer-events-none">
+      <div id="nodes-3d-layer" class="absolute inset-0"></div>
+    </main>
+
+    <!-- Bottom Floating Command Capsule -->
+    <footer class="flex flex-col items-center gap-2 pointer-events-none">
+      <div class="liquid-glass rounded-full px-4 py-1 flex items-center gap-3 pointer-events-auto">
+        <canvas id="wave-canvas" width="54" height="18" class="flex-shrink-0"></canvas>
+        <span id="telemetry-readout" class="text-[11px] font-mono text-cyan-100/95 truncate max-w-[72vw]">
+          单指拖拽旋转 · 双指/滚轮缩放神经元 · 点击尾端 App
+        </span>
+      </div>
+      <div class="liquid-glass rounded-full p-1.5 pl-2.5 flex items-center gap-2.5 w-full max-w-lg pointer-events-auto">
+        <button id="mic-btn" class="liquid-glass w-9 h-9 rounded-full flex items-center justify-center flex-shrink-0" title="语音输入">
+          <i data-lucide="mic" class="w-4 h-4 text-cyan-200"></i>
+        </button>
+        <input
+          id="cmd-input"
+          type="text"
+          placeholder="输入指令：例如“打开B站”、“开启25分钟专注”、“释放电流”..."
+          class="flex-1 bg-transparent text-xs sm:text-sm text-white placeholder-white/60 outline-none min-w-0"
+        />
+        <button id="send-btn" class="liquid-glass-active w-9 h-9 rounded-full flex items-center justify-center flex-shrink-0">
+          <i data-lucide="arrow-up" class="w-4 h-4 text-slate-900"></i>
+        </button>
+      </div>
+    </footer>
+  </div>
+
+  <script>
+    (function () {
+      const TERMINAL_APPS = [
+        { id: 'wechat', label: '微信', icon: 'message-circle', color: 'text-emerald-300' },
+        { id: 'wps', label: 'WPS', icon: 'file-text', color: 'text-rose-300' },
+        { id: 'browser', label: '浏览器', icon: 'compass', color: 'text-sky-300' },
+        { id: 'bilibili', label: 'B站', icon: 'tv', color: 'text-pink-300' },
+        { id: 'music', label: '音乐', icon: 'music', color: 'text-violet-300' },
+        { id: 'notes', label: '笔记', icon: 'sticky-note', color: 'text-amber-300' },
+        { id: 'calendar', label: '日历', icon: 'calendar', color: 'text-cyan-300' },
+        { id: 'gallery', label: '相册', icon: 'image', color: 'text-lime-300' },
+        { id: 'files', label: '文件', icon: 'folder', color: 'text-yellow-300' },
+        { id: 'focus', label: '专注', icon: 'timer', color: 'text-orange-300' },
+        { id: 'split', label: '分屏', icon: 'columns-2', color: 'text-indigo-300' },
+        { id: 'camera', label: '相机', icon: 'camera', color: 'text-teal-300' },
+        { id: 'mail', label: '邮件', icon: 'mail', color: 'text-blue-300' },
+        { id: 'settings', label: '设置', icon: 'sliders', color: 'text-white' }
+      ];
+
+
+      // Android Native Bridge Integration (when running inside NovaPad APK)
+      if (window.NovaBridge) {
+        try {
+          const nativeApps = JSON.parse(window.NovaBridge.getAppsJson());
+          if (Array.isArray(nativeApps) && nativeApps.length > 0) {
+            TERMINAL_APPS.length = 0;
+            const colors = ['text-emerald-300', 'text-rose-300', 'text-sky-300', 'text-pink-300', 'text-violet-300', 'text-amber-300', 'text-cyan-300'];
+            nativeApps.slice(0, 14).forEach((a, idx) => {
+              TERMINAL_APPS.push({
+                id: a.packageName,
+                label: a.label,
+                pkg: a.packageName,
+                icon: a.icon || 'cpu',
+                color: colors[idx % colors.length]
+              });
+            });
+          }
+        } catch (e) {}
+      }
+      window.onNativeSpeechResult = function(text) {
+        if (text) submitCmd(text);
+      };
+      window.onNativeStatus = function(msg) {
+        if (msg) triggerNeuralPulse(msg);
+      };
+
+      let orbitOn = true;
+      let dndOn = false;
+      let activeNodeId = null;
+      let focusOn = false;
+      let focusSec = 25 * 60;
+      let focusTimer = null;
+      let pulseBoost = 0;
+
+      let targetCamZ = 6.4;
+      let isDragging = false;
+      let prevX = 0, prevY = 0;
+      let pinchStartDist = null;
+      let rotY = 0.25, rotX = 0.12;
+      let velY = 0, velX = 0;
+      let isHoveringNode = false;
+
+      let scene, camera, renderer, neuralGroup, synapseLines, coreMesh;
+      let electricStreaks, electricPoints, gyroRing1, gyroRing2, starField, shockwaveRing;
+      let shockwaveProgress = 1.0;
+      const terminalVectors = [];
+      const electricTracks = [];
+
+      // Create circular radial glow sprite texture (eliminates square pixels!)
+      function createGlowTexture() {
+        const c = document.createElement('canvas');
+        c.width = 64;
+        c.height = 64;
+        const ctx = c.getContext('2d');
+        const g = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+        g.addColorStop(0, 'rgba(255, 255, 255, 1)');
+        g.addColorStop(0.28, 'rgba(125, 211, 252, 0.85)');
+        g.addColorStop(0.65, 'rgba(56, 189, 248, 0.22)');
+        g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, 64, 64);
+        return new THREE.CanvasTexture(c);
+      }
+
+      function initThree() {
+        const canvas = document.getElementById('neural-canvas');
+        try {
+          renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
+        } catch (e) {
+          document.getElementById('telemetry-readout').textContent = 'WebGL 不可用';
+          return;
+        }
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        renderer.setSize(window.innerWidth, window.innerHeight);
+
+        scene = new THREE.Scene();
+        camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.1, 100);
+        camera.position.set(0, 0, targetCamZ);
+
+        const glowTex = createGlowTexture();
+
+        neuralGroup = new THREE.Group();
+        scene.add(neuralGroup);
+
+        // 0. Ambient 3D Stardust Field (soft circular particles)
+        const starCount = 150;
+        const starPos = new Float32Array(starCount * 3);
+        for (let i = 0; i < starCount; i++) {
+          starPos[i * 3] = (Math.random() - 0.5) * 14;
+          starPos[i * 3 + 1] = (Math.random() - 0.5) * 9;
+          starPos[i * 3 + 2] = (Math.random() - 0.5) * 10 - 1;
+        }
+        const starGeo = new THREE.BufferGeometry();
+        starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+        starField = new THREE.Points(starGeo, new THREE.PointsMaterial({
+          size: 0.12,
+          map: glowTex,
+          color: 0x7dd3fc,
+          transparent: true,
+          opacity: 0.45,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false
+        }));
+        scene.add(starField);
+
+        // 1. Inner Core Crystal + Tilted 3D Gyroscope Rings
+        const coreGeo = new THREE.IcosahedronGeometry(0.60, 2);
+        coreMesh = new THREE.Mesh(coreGeo, new THREE.MeshBasicMaterial({
+          color: 0x38bdf8,
+          wireframe: true,
+          transparent: true,
+          opacity: 0.46
+        }));
+        neuralGroup.add(coreMesh);
+
+        const ringGeo1 = new THREE.TorusGeometry(0.95, 0.008, 8, 80);
+        gyroRing1 = new THREE.Mesh(ringGeo1, new THREE.MeshBasicMaterial({
+          color: 0x38bdf8,
+          transparent: true,
+          opacity: 0.45
+        }));
+        gyroRing1.rotation.x = Math.PI * 0.35;
+        neuralGroup.add(gyroRing1);
+
+        const ringGeo2 = new THREE.TorusGeometry(1.15, 0.007, 8, 80);
+        gyroRing2 = new THREE.Mesh(ringGeo2, new THREE.MeshBasicMaterial({
+          color: 0xa78bfa,
+          transparent: true,
+          opacity: 0.35
+        }));
+        gyroRing2.rotation.y = Math.PI * 0.4;
+        neuralGroup.add(gyroRing2);
+
+        // Expanding 3D Shockwave Ring
+        const shockGeo = new THREE.RingGeometry(0.65, 0.72, 64);
+        shockwaveRing = new THREE.Mesh(shockGeo, new THREE.MeshBasicMaterial({
+          color: 0x7dd3fc,
+          side: THREE.DoubleSide,
+          transparent: true,
+          opacity: 0,
+          blending: THREE.AdditiveBlending
+        }));
+        neuralGroup.add(shockwaveRing);
+
+        // 2. Inner 56 Neurons (using circular glow texture)
+        const innerCount = 56;
+        const innerNeurons = [];
+        const palette = [new THREE.Color(0x38bdf8), new THREE.Color(0xa78bfa), new THREE.Color(0x34d399)];
+        const neuronPos = [];
+        const neuronCol = [];
+
+        for (let i = 0; i < innerCount; i++) {
+          const phi = Math.acos(1 - (2 * (i + 0.5)) / innerCount);
+          const theta = Math.PI * (1 + Math.sqrt(5)) * i;
+          const r = 1.05 + (i % 3) * 0.28;
+          const v = new THREE.Vector3(
+            r * Math.sin(phi) * Math.cos(theta),
+            r * Math.sin(phi) * Math.sin(theta),
+            r * Math.cos(phi)
+          );
+          innerNeurons.push(v);
+          neuronPos.push(v.x, v.y, v.z);
+          const c = palette[i % palette.length];
+          neuronCol.push(c.r, c.g, c.b);
+        }
+
+        // 3. Outer 14 Terminal Neurons
+        const termCount = TERMINAL_APPS.length;
+        for (let i = 0; i < termCount; i++) {
+          const phi = Math.acos(1 - (2 * (i + 0.5)) / termCount);
+          const theta = Math.PI * (1 + Math.sqrt(5)) * i + 0.4;
+          const r = 2.22;
+          const tv = new THREE.Vector3(
+            r * Math.sin(phi) * Math.cos(theta),
+            r * Math.sin(phi) * Math.sin(theta),
+            r * Math.cos(phi)
+          );
+          terminalVectors.push(tv);
+          neuronPos.push(tv.x, tv.y, tv.z);
+          neuronCol.push(1.0, 1.0, 1.0);
+        }
+
+        const pointsGeo = new THREE.BufferGeometry();
+        pointsGeo.setAttribute('position', new THREE.Float32BufferAttribute(neuronPos, 3));
+        pointsGeo.setAttribute('color', new THREE.Float32BufferAttribute(neuronCol, 3));
+        neuralGroup.add(new THREE.Points(pointsGeo, new THREE.PointsMaterial({
+          size: 0.19,
+          map: glowTex,
+          vertexColors: true,
+          transparent: true,
+          opacity: 0.95,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false
+        })));
+
+        // 4. Synaptic Lines
+        const lineVerts = [];
+        const lineCols = [];
+        for (let i = 0; i < innerCount; i++) {
+          for (let j = i + 1; j < innerCount; j++) {
+            if (innerNeurons[i].distanceTo(innerNeurons[j]) < 1.08) {
+              lineVerts.push(innerNeurons[i].x, innerNeurons[i].y, innerNeurons[i].z, innerNeurons[j].x, innerNeurons[j].y, innerNeurons[j].z);
+              const c1 = palette[i % palette.length];
+              const c2 = palette[j % palette.length];
+              lineCols.push(c1.r, c1.g, c1.b, c2.r, c2.g, c2.b);
+              if (electricTracks.length < 36 && (i + j) % 2 === 0) {
+                electricTracks.push({
+                  start: innerNeurons[i],
+                  end: innerNeurons[j],
+                  speed: 0.55 + ((i * 7 + j) % 10) * 0.08,
+                  phase: ((i * 3 + j) % 17) / 17
+                });
+              }
+            }
+          }
+        }
+
+        terminalVectors.forEach((tv, idx) => {
+          const sorted = innerNeurons
+            .map((iv, k) => ({ iv, dist: tv.distanceTo(iv), k }))
+            .sort((a, b) => a.dist - b.dist)
+            .slice(0, 2);
+
+          sorted.forEach(match => {
+            lineVerts.push(match.iv.x, match.iv.y, match.iv.z, tv.x, tv.y, tv.z);
+            const c = palette[idx % palette.length];
+            lineCols.push(c.r, c.g, c.b, 1.0, 1.0, 1.0);
+            electricTracks.push({
+              start: match.iv,
+              end: tv,
+              speed: 0.75 + (idx % 5) * 0.12,
+              phase: (idx * 0.19) % 1
+            });
+          });
+        });
+
+        const lineGeo = new THREE.BufferGeometry();
+        lineGeo.setAttribute('position', new THREE.Float32BufferAttribute(lineVerts, 3));
+        lineGeo.setAttribute('color', new THREE.Float32BufferAttribute(lineCols, 3));
+        synapseLines = new THREE.LineSegments(lineGeo, new THREE.LineBasicMaterial({
+          vertexColors: true,
+          transparent: true,
+          opacity: 0.30
+        }));
+        neuralGroup.add(synapseLines);
+
+        // 5. Elongated Flowing Electric Current Streaks (LineSegments) + Soft Circular Glow Heads
+        const streakPos = new Float32Array(electricTracks.length * 6);
+        const streakCol = new Float32Array(electricTracks.length * 6);
+        const headPos = new Float32Array(electricTracks.length * 3);
+        const headCol = new Float32Array(electricTracks.length * 3);
+
+        electricTracks.forEach((_, i) => {
+          const isGold = i % 5 === 0;
+          const r = isGold ? 1.0 : 0.25;
+          const g = isGold ? 0.85 : 0.92;
+          const b = isGold ? 0.30 : 1.0;
+          // Tail dim -> Head bright white-cyan
+          streakCol[i * 6] = r * 0.2; streakCol[i * 6 + 1] = g * 0.2; streakCol[i * 6 + 2] = b * 0.2;
+          streakCol[i * 6 + 3] = 1.0; streakCol[i * 6 + 4] = 1.0; streakCol[i * 6 + 5] = 1.0;
+          headCol[i * 3] = r; headCol[i * 3 + 1] = g; headCol[i * 3 + 2] = b;
+        });
+
+        const streakGeo = new THREE.BufferGeometry();
+        streakGeo.setAttribute('position', new THREE.BufferAttribute(streakPos, 3));
+        streakGeo.setAttribute('color', new THREE.BufferAttribute(streakCol, 3));
+        electricStreaks = new THREE.LineSegments(streakGeo, new THREE.LineBasicMaterial({
+          vertexColors: true,
+          transparent: true,
+          opacity: 0.95,
+          blending: THREE.AdditiveBlending
+        }));
+        neuralGroup.add(electricStreaks);
+
+        const headGeo = new THREE.BufferGeometry();
+        headGeo.setAttribute('position', new THREE.BufferAttribute(headPos, 3));
+        headGeo.setAttribute('color', new THREE.BufferAttribute(headCol, 3));
+        electricPoints = new THREE.Points(headGeo, new THREE.PointsMaterial({
+          size: 0.22,
+          map: glowTex,
+          vertexColors: true,
+          transparent: true,
+          opacity: 0.95,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false
+        }));
+        neuralGroup.add(electricPoints);
+      }
+
+      function build3DNodeDom() {
+        const layer = document.getElementById('nodes-3d-layer');
+        layer.innerHTML = TERMINAL_APPS.map(n => {
+          const isActive = activeNodeId === n.id;
+          const cls = isActive ? 'liquid-glass-active' : 'liquid-glass';
+          const iconCls = isActive ? 'text-slate-900' : n.color;
+          const textCls = isActive ? 'text-slate-900' : 'text-white/95';
+          return `
+            <button
+              id="node3d-${n.id}"
+              data-node="${n.id}"
+              class="orbit-3d-node pointer-events-auto ${cls} w-14 h-14 sm:w-[60px] sm:h-[60px] rounded-full flex flex-col items-center justify-center gap-0.5"
+            >
+              <i data-lucide="${n.icon}" class="w-4 h-4 ${iconCls}"></i>
+              <span class="text-[9px] font-semibold ${textCls}">${n.label}</span>
+            </button>
+          `;
+        }).join('');
+        if (window.lucide) window.lucide.createIcons();
+      }
+
+      function projectNodesToScreen() {
+        if (!neuralGroup || !camera) return;
+        const stage = document.getElementById('stage-3d');
+        const rect = stage.getBoundingClientRect();
+        const w = window.innerWidth;
+        const h = window.innerHeight;
+        const zoomScale = 6.4 / camera.position.z;
+
+        neuralGroup.updateMatrixWorld();
+        TERMINAL_APPS.forEach((n, idx) => {
+          const el = document.getElementById(`node3d-${n.id}`);
+          if (!el) return;
+          const worldVec = terminalVectors[idx].clone().applyMatrix4(neuralGroup.matrixWorld);
+          const projected = worldVec.clone().project(camera);
+
+          const screenX = (projected.x * 0.5 + 0.5) * w;
+          const screenY = (-projected.y * 0.5 + 0.5) * h - rect.top;
+
+          const depthFactor = Math.max(0.68, Math.min(1.25, ((worldVec.z + 2.6) / 4.0) * Math.sqrt(zoomScale)));
+          const opacity = Math.max(0.38, Math.min(1, (worldVec.z + 2.5) / 3.4));
+
+          el.style.left = screenX.toFixed(1) + 'px';
+          el.style.top = screenY.toFixed(1) + 'px';
+          el.style.transform = `translate(-50%, -50%) scale(${depthFactor.toFixed(3)})`;
+          el.style.opacity = opacity.toFixed(2);
+          el.style.zIndex = String(Math.round((worldVec.z + 5) * 10));
+        });
+      }
+
+      function drawWaveform(tSec) {
+        const wc = document.getElementById('wave-canvas');
+        if (!wc) return;
+        const ctx = wc.getContext('2d');
+        ctx.clearRect(0, 0, wc.width, wc.height);
+        ctx.strokeStyle = pulseBoost > 0.1 ? '#fbbf24' : '#38bdf8';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        const amp = 3.5 + pulseBoost * 4.5;
+        for (let x = 0; x <= wc.width; x += 2) {
+          const y = 9 + Math.sin(x * 0.24 + tSec * 7) * amp * Math.sin((x / wc.width) * Math.PI);
+          if (x === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+      }
+
+      const tailVec = new THREE.Vector3();
+      const headVec = new THREE.Vector3();
+      function animate(nowMs) {
+        requestAnimationFrame(animate);
+        const tSec = (nowMs || 0) * 0.001;
+        drawWaveform(tSec);
+        if (!neuralGroup || !camera) return;
+
+        camera.position.z += (targetCamZ - camera.position.z) * 0.12;
+
+        if (!isDragging) {
+          if (orbitOn && !isHoveringNode) {
+            rotY += 0.004 + pulseBoost * 0.014;
+            rotX += 0.001;
+          }
+          rotY += velY;
+          rotX += velX;
+          velY *= 0.92;
+          velX *= 0.92;
+        }
+        neuralGroup.rotation.y = rotY;
+        neuralGroup.rotation.x = rotX;
+
+        if (starField) {
+          starField.rotation.y += 0.0005;
+        }
+        if (gyroRing1 && gyroRing2) {
+          gyroRing1.rotation.z += 0.008 + pulseBoost * 0.02;
+          gyroRing2.rotation.x -= 0.006 + pulseBoost * 0.02;
+        }
+        if (coreMesh) {
+          coreMesh.rotation.y -= 0.009;
+          const s = 1 + pulseBoost * 0.28;
+          coreMesh.scale.set(s, s, s);
+        }
+        if (synapseLines) {
+          synapseLines.material.opacity = 0.28 + pulseBoost * 0.50;
+        }
+
+        // Expanding 3D Shockwave
+        if (shockwaveRing && shockwaveProgress < 1.0) {
+          shockwaveProgress += 0.025;
+          const sc = 1 + shockwaveProgress * 4.2;
+          shockwaveRing.scale.set(sc, sc, sc);
+          shockwaveRing.material.opacity = Math.max(0, (1 - shockwaveProgress) * 0.75);
+        }
+
+        // Flowing Electric Current Streaks + Circular Glow Heads
+        if (electricStreaks && electricPoints && electricTracks.length > 0) {
+          const streakAttr = electricStreaks.geometry.getAttribute('position');
+          const headAttr = electricPoints.geometry.getAttribute('position');
+          const speedMult = 1 + pulseBoost * 2.6;
+
+          for (let i = 0; i < electricTracks.length; i++) {
+            const tr = electricTracks[i];
+            const headT = (tSec * tr.speed * speedMult + tr.phase) % 1.0;
+            const tailT = Math.max(0, headT - 0.18);
+            tailVec.lerpVectors(tr.start, tr.end, tailT);
+            headVec.lerpVectors(tr.start, tr.end, headT);
+
+            streakAttr.setXYZ(i * 2, tailVec.x, tailVec.y, tailVec.z);
+            streakAttr.setXYZ(i * 2 + 1, headVec.x, headVec.y, headVec.z);
+            headAttr.setXYZ(i, headVec.x, headVec.y, headVec.z);
+          }
+          streakAttr.needsUpdate = true;
+          headAttr.needsUpdate = true;
+        }
+
+        pulseBoost *= 0.94;
+        renderer.render(scene, camera);
+        projectNodesToScreen();
+      }
+
+      function triggerNeuralPulse(msg) {
+        pulseBoost = 1.0;
+        shockwaveProgress = 0.0;
+        document.getElementById('telemetry-readout').textContent = msg;
+      }
+
+      function handleNodeClick(id) {
+        activeNodeId = (activeNodeId === id && id !== 'focus') ? null : id;
+        if (id === 'focus') {
+          focusOn = !focusOn;
+          activeNodeId = focusOn ? 'focus' : null;
+          clearInterval(focusTimer);
+          if (focusOn) {
+            focusTimer = setInterval(() => {
+              if (focusSec > 0) focusSec -= 1;
+            }, 1000);
+            triggerNeuralPulse('已激活神经元尾端「专注模式」（25 分钟运行中）');
+          } else {
+            triggerNeuralPulse('已暂停专注模式');
+          }
+        } else {
+          const node = TERMINAL_APPS.find(n => n.id === id);
+          if (node) {
+            if (window.NovaBridge && node.pkg) {
+              const ok = window.NovaBridge.launchApp(node.pkg);
+              triggerNeuralPulse(ok ? `已启动本机应用：「${node.label}」` : `无法启动「${node.label}」`);
+            } else if (window.NovaBridge && node.id === 'split') {
+              triggerNeuralPulse(window.NovaBridge.triggerSplitScreen());
+            } else {
+              triggerNeuralPulse(`电流已导通至尾端 App：「${node.label}」`);
+            }
+          }
+        }
+        build3DNodeDom();
+        projectNodesToScreen();
+      }
+
+      const canvas = document.getElementById('neural-canvas');
+      canvas.addEventListener('pointerdown', (e) => {
+        if (pinchStartDist !== null) return;
+        isDragging = true;
+        prevX = e.clientX;
+        prevY = e.clientY;
+        velX = 0; velY = 0;
+      });
+      window.addEventListener('pointermove', (e) => {
+        if (!isDragging || pinchStartDist !== null) return;
+        const dx = e.clientX - prevX;
+        const dy = e.clientY - prevY;
+        velY = dx * 0.006;
+        velX = dy * 0.006;
+        rotY += velY;
+        rotX += velX;
+        prevX = e.clientX;
+        prevY = e.clientY;
+      });
+      window.addEventListener('pointerup', () => { isDragging = false; });
+
+      canvas.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        targetCamZ = Math.max(3.6, Math.min(9.5, targetCamZ + e.deltaY * 0.004));
+      }, { passive: false });
+
+      canvas.addEventListener('touchstart', (e) => {
+        if (e.touches.length === 2) {
+          isDragging = false;
+          pinchStartDist = Math.hypot(
+            e.touches[0].clientX - e.touches[1].clientX,
+            e.touches[0].clientY - e.touches[1].clientY
+          );
+        }
+      }, { passive: true });
+      canvas.addEventListener('touchmove', (e) => {
+        if (e.touches.length === 2 && pinchStartDist !== null) {
+          const dist = Math.hypot(
+            e.touches[0].clientX - e.touches[1].clientX,
+            e.touches[0].clientY - e.touches[1].clientY
+          );
+          targetCamZ = Math.max(3.6, Math.min(9.5, targetCamZ + (pinchStartDist - dist) * 0.015));
+          pinchStartDist = dist;
+        }
+      }, { passive: true });
+      canvas.addEventListener('touchend', (e) => {
+        if (e.touches.length < 2) pinchStartDist = null;
+      });
+
+      document.getElementById('zoom-in-btn').addEventListener('click', () => {
+        targetCamZ = Math.max(3.6, targetCamZ - 0.8);
+        triggerNeuralPulse('已放大 3D 神经网络视图');
+      });
+      document.getElementById('zoom-out-btn').addEventListener('click', () => {
+        targetCamZ = Math.min(9.5, targetCamZ + 0.8);
+        triggerNeuralPulse('已缩小 3D 神经网络视图');
+      });
+
+      document.getElementById('nodes-3d-layer').addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-node]');
+        if (btn) handleNodeClick(btn.dataset.node);
+      });
+      document.getElementById('nodes-3d-layer').addEventListener('pointerover', (e) => {
+        if (e.target.closest('[data-node]')) isHoveringNode = true;
+      });
+      document.getElementById('nodes-3d-layer').addEventListener('pointerout', (e) => {
+        if (e.target.closest('[data-node]')) isHoveringNode = false;
+      });
+
+      document.getElementById('toggle-orbit').addEventListener('click', () => {
+        orbitOn = !orbitOn;
+        const btn = document.getElementById('toggle-orbit');
+        btn.classList.toggle('liquid-glass-active', orbitOn);
+        btn.classList.toggle('liquid-glass', !orbitOn);
+        document.getElementById('orbit-txt').textContent = orbitOn ? '3D 旋转开' : '3D 旋转关';
+        triggerNeuralPulse(orbitOn ? '3D 神经网络自动旋转已开启' : '3D 神经网络已静止锁定');
+      });
+
+      document.getElementById('btn-pulse').addEventListener('click', () => {
+        triggerNeuralPulse('已激发全网流光电流脉冲与扩散冲击波');
+      });
+
+      document.getElementById('toggle-dnd').addEventListener('click', () => {
+        dndOn = !dndOn;
+        const btn = document.getElementById('toggle-dnd');
+        btn.classList.toggle('liquid-glass-active', dndOn);
+        btn.classList.toggle('liquid-glass', !dndOn);
+        if (window.NovaBridge) {
+          const res = window.NovaBridge.setDnd(dndOn);
+          triggerNeuralPulse(res);
+        } else {
+          triggerNeuralPulse(dndOn ? '系统已进入勿扰静默状态' : '系统通知通道已恢复');
+        }
+        document.getElementById('dnd-txt').textContent = dndOn ? '勿扰开' : '勿扰关';
+      });
+
+      document.getElementById('btn-fullscreen').addEventListener('click', () => {
+        if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+          document.documentElement.requestFullscreen().catch(() => triggerNeuralPulse('真机浏览器支持一键全屏'));
+        } else if (document.fullscreenElement && document.exitFullscreen) {
+          document.exitFullscreen().catch(() => {});
+        }
+      });
+
+      function submitCmd(raw) {
+        const t = raw.trim();
+        if (!t) return;
+        if (window.NovaBridge) {
+          const msg = window.NovaBridge.executeCommand(t);
+          triggerNeuralPulse(msg);
+          return;
+        }
+        const matched = TERMINAL_APPS.find(a => t.toLowerCase().includes(a.label.toLowerCase()) || t.toLowerCase().includes(a.id));
+        if (matched) handleNodeClick(matched.id);
+        else triggerNeuralPulse(`神经核心已响应指令：「${t}」`);
+      }
+
+      document.getElementById('send-btn').addEventListener('click', () => {
+        const inp = document.getElementById('cmd-input');
+        submitCmd(inp.value);
+        inp.value = '';
+      });
+      document.getElementById('cmd-input').addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          submitCmd(e.target.value);
+          e.target.value = '';
+        }
+      });
+      document.getElementById('mic-btn').addEventListener('click', () => {
+        if (window.NovaBridge) {
+          window.NovaBridge.startVoice();
+          triggerNeuralPulse('正在唤醒系统原生语音识别...');
+          return;
+        }
+        const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if (!SR) {
+          triggerNeuralPulse('当前预览不支持麦克风，请直接输入文字指令');
+          return;
+        }
+        const rec = new SR();
+        rec.lang = 'zh-CN';
+        triggerNeuralPulse('正在聆听空间语音指令...');
+        rec.onresult = (e) => submitCmd(e.results[0][0].transcript);
+        rec.onerror = () => triggerNeuralPulse('语音识别未完成');
+        rec.start();
+      });
+
+      window.addEventListener('resize', () => {
+        if (camera && renderer) {
+          camera.aspect = window.innerWidth / window.innerHeight;
+          camera.updateProjectionMatrix();
+          renderer.setSize(window.innerWidth, window.innerHeight);
+          projectNodesToScreen();
+        }
+      });
+
+      function updateClock() {
+        const d = new Date();
+        document.getElementById('hud-clock').textContent =
+          String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+      }
+
+      updateClock();
+      setInterval(updateClock, 15000);
+      initThree();
+      build3DNodeDom();
+      requestAnimationFrame(animate);
+    })();
+  </script>
+</body>
+</html>
